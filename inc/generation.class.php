@@ -293,17 +293,6 @@ class PluginGeninventorynumberGeneration
         $config = PluginGeninventorynumberConfigField::getConfigFieldByItemType(get_class($item));
 
         if (in_array(get_class($item), PluginGeninventorynumberConfigField::getEnabledItemTypes())) {
-            if ((!Session::haveRight('plugin_geninventorynumber', CREATE))) {
-                if (!isCommandLine()) {
-                    Session::addMessageAfterRedirect(__(
-                        'You can\'t modify inventory number',
-                        'geninventorynumber',
-                    ), true, ERROR);
-                }
-
-                return;
-            }
-
             if (
                 PluginGeninventorynumberConfig::isGenerationActive()
                 && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item))
