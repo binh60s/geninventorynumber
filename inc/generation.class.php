@@ -381,7 +381,15 @@ class PluginGeninventorynumberGeneration
 
                         if ($ma->getAction() == 'plugin_geninventorynumber_generate') {
                             //Only generates inventory number for object without it !
-                            if (isset($item->fields['otherserial']) && ($item->fields['otherserial'] == '')) {
+                            // NULL and empty string both represent an unused inventory number.
+                            // Do not treat an already numbered item as a failure in a mixed selection.
+                            if (
+                                array_key_exists('otherserial', $item->fields)
+                                && (
+                                    $item->fields['otherserial'] === null
+                                    || $item->fields['otherserial'] === ''
+                                )
+                            ) {
                                 if (!Session::haveRight('plugin_geninventorynumber', CREATE)) {
                                     $ma->itemDone($itemtype, $id, MassiveAction::ACTION_NORIGHT);
                                 } elseif (self::doMassiveUpdate($item)) {
@@ -390,7 +398,7 @@ class PluginGeninventorynumberGeneration
                                     $ma->itemDone($itemtype, $id, MassiveAction::ACTION_KO);
                                 }
                             } else {
-                                $ma->itemDone($itemtype, $id, MassiveAction::ACTION_KO);
+                                $ma->itemDone($itemtype, $id, MassiveAction::NO_ACTION);
                             }
                         }
 
