@@ -246,6 +246,11 @@ class PluginGeninventorynumberGeneration
             ) {
                 $generated_number = self::autoName($config, $item);
                 if ($generated_number === false) {
+                    // Stop the item creation when its CCDC category has no configured prefix.
+                    $item->input = false;
+                    if (!isCommandLine()) {
+                        Session::addMessageAfterRedirect(__('CCDC category is not mapped to an inventory number prefix.', 'geninventorynumber'), true, ERROR);
+                    }
                     return;
                 }
                 $item->input['otherserial'] = $generated_number;
