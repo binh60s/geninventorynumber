@@ -380,25 +380,14 @@ class PluginGeninventorynumberGeneration
                         }
 
                         if ($ma->getAction() == 'plugin_geninventorynumber_generate') {
-                            //Only generates inventory number for object without it !
-                            // NULL and empty string both represent an unused inventory number.
-                            // Do not treat an already numbered item as a failure in a mixed selection.
-                            if (
-                                array_key_exists('otherserial', $item->fields)
-                                && (
-                                    $item->fields['otherserial'] === null
-                                    || $item->fields['otherserial'] === ''
-                                )
-                            ) {
-                                if (!Session::haveRight('plugin_geninventorynumber', CREATE)) {
-                                    $ma->itemDone($itemtype, $id, MassiveAction::ACTION_NORIGHT);
-                                } elseif (self::doMassiveUpdate($item)) {
-                                    $ma->itemDone($itemtype, $id, MassiveAction::ACTION_OK);
-                                } else {
-                                    $ma->itemDone($itemtype, $id, MassiveAction::ACTION_KO);
-                                }
+                            // Generate a fresh inventory number for every selected item,
+                            // replacing any existing value (NULL, empty, or populated).
+                            if (!Session::haveRight('plugin_geninventorynumber', CREATE)) {
+                                $ma->itemDone($itemtype, $id, MassiveAction::ACTION_NORIGHT);
+                            } elseif (self::doMassiveUpdate($item)) {
+                                $ma->itemDone($itemtype, $id, MassiveAction::ACTION_OK);
                             } else {
-                                $ma->itemDone($itemtype, $id, MassiveAction::NO_ACTION);
+                                $ma->itemDone($itemtype, $id, MassiveAction::ACTION_KO);
                             }
                         }
 
