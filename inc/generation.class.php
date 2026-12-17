@@ -295,9 +295,23 @@ class PluginGeninventorynumberGeneration
     {
         $config = PluginGeninventorynumberConfigField::getConfigFieldByItemType(get_class($item));
 
+        // For CCDC imports, generate only when otherserial is empty.
+        // Preserve any inventory number explicitly supplied by Data Injection.
+        $should_generate_number = !self::isCcdcItem($item)
+            || (
+                is_array($item->input)
+                && (
+                    !array_key_exists('otherserial', $item->input)
+                    || $item->input['otherserial'] === null
+                    || $item->input['otherserial'] === ''
+                    || $item->input['otherserial'] === 'NULL'
+                )
+            );
+
         if (in_array(get_class($item), PluginGeninventorynumberConfigField::getEnabledItemTypes())) {
             if (
-                PluginGeninventorynumberConfig::isGenerationActive()
+                $should_generate_number
+                && PluginGeninventorynumberConfig::isGenerationActive()
                 && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item))
             ) {
                 $generated_number = self::getUniqueInventoryNumber($config, $item);
