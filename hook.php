@@ -96,11 +96,5 @@ function plugin_geninventorynumber_uninstall()
     PluginGeninventorynumberProfile::uninstallProfile();
     PluginGeninventorynumberConfigField::uninstall($migration);
 
-    // Remove the category-specific counters table on plugin uninstall.
-    global $DB;
-    if ($DB->tableExists('glpi_plugin_geninventorynumber_category_counters')) {
-        $migration->dropTable('glpi_plugin_geninventorynumber_category_counters');
-    }
-
     return true;
 }
