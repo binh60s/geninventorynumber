@@ -189,7 +189,7 @@ class PluginGeninventorynumberGeneration
             $DB->doQueryOrDie(
                 "INSERT IGNORE INTO `$table` (`itemtype`, `category_id`, `last_number`)
                  VALUES ('$itemtype', $category_id, $last_number)",
-                $DB->error()
+                'Unable to seed CCDC category counter'
             );
         }
 
@@ -419,7 +419,7 @@ class PluginGeninventorynumberGeneration
             PluginGeninventorynumberConfig::isGenerationActive()
             && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item))
         ) {
-            $generated_number = self::autoName($config, $item);
+            $generated_number = self::getUniqueInventoryNumber($config, $item);
             if ($generated_number === false) {
                 return false;
             }
