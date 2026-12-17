@@ -60,6 +60,67 @@ class PluginGeninventorynumberGeneration
         ];
     }
 
+    private static function getInventoryTables()
+    {
+        return [
+            'glpi_appliances', 'glpi_cables', 'glpi_certificates',
+            'glpi_computers', 'glpi_consumableitems', 'glpi_enclosures',
+            'glpi_monitors', 'glpi_networkequipments', 'glpi_passivedcequipments',
+            'glpi_pdus', 'glpi_peripherals', 'glpi_phones', 'glpi_printers',
+            'glpi_racks', 'glpi_softwarelicenses', 'glpi_unmanageds',
+            'glpi_plugin_genericobject_ccdcbanghes',
+            'glpi_plugin_genericobject_tscdvohinhs',
+        ];
+    }
+
+    private static function isDuplicateInventoryNumber(CommonDBTM $item, $number)
+    {
+        global $DB;
+        if ($number === null || $number === '') {
+            return false;
+        }
+        $current_table = $item->getTable();
+        $current_id = (int) $item->getID();
+        foreach (self::getInventoryTables() as $table) {
+            if (!$DB->tableExists($table)) {
+                continue;
+            }
+            $iterator = $DB->request([
+                'SELECT' => ['id'],
+                'FROM'   => $table,
+                'WHERE'  => ['otherserial' => $number],
+            ]);
+            foreach ($iterator as $row) {
+                if ($table === $current_table && $current_id > 0 && (int) $row['id'] === $current_id) {
+                    continue;
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function getUniqueInventoryNumber($config, CommonDBTM $item)
+    {
+        for ($attempt = 0; $attempt < 10000; $attempt++) {
+            $number = self::autoName($config, $item);
+            if ($number === false) {
+                return false;
+            }
+            if (!self::isDuplicateInventoryNumber($item, $number)) {
+                return $number;
+            }
+            if (!self::isCcdcItem($item)) {
+                if ($config['use_index']) {
+                    PluginGeninventorynumberConfig::updateIndex();
+                } else {
+                    PluginGeninventorynumberConfigField::updateIndex(get_class($item));
+                }
+            }
+        }
+        return false;
+    }
+
     /**
      * Allocate the next number atomically for a CCDC category.
      * Existing values with or without the underscore are considered when
@@ -97,7 +158,7 @@ class PluginGeninventorynumberGeneration
                 PRIMARY KEY (`id`),
                 UNIQUE KEY `uniq_itemtype_category` (`itemtype`, `category_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=$charset COLLATE=$collation;";
-            $DB->doQueryOrDie($sql, $DB->error());
+            $DB->doQueryOrDie($sql, 'Unable to create CCDC category counter table');
         }
 
         $itemtype = $DB->escape(get_class($item));
@@ -132,21 +193,24 @@ class PluginGeninventorynumberGeneration
             );
         }
 
-        // LAST_INSERT_ID(expr) returns this statement's allocated value on
-        // the same DB connection, even when multiple users generate at once.
-        $DB->doQueryOrDie(
-            "UPDATE `$table`
-             SET `last_number` = LAST_INSERT_ID(`last_number` + 1)
-             WHERE `itemtype` = '$itemtype' AND `category_id` = $category_id",
-            $DB->error()
-        );
-        $result = $DB->request('SELECT LAST_INSERT_ID() AS next_number');
-        if (!$result || !$result->count()) {
-            return false;
+        for ($attempt = 0; $attempt < 10000; $attempt++) {
+            $DB->doQueryOrDie(
+                "UPDATE `$table`
+                 SET `last_number` = LAST_INSERT_ID(`last_number` + 1)
+                 WHERE `itemtype` = '$itemtype' AND `category_id` = $category_id",
+                'Unable to allocate the next CCDC category number'
+            );
+            $result = $DB->request('SELECT LAST_INSERT_ID() AS next_number');
+            if (!$result || !$result->count()) {
+                return false;
+            }
+            $next_number = (int) $result->current()['next_number'];
+            $candidate = $prefix . Toolbox::str_pad($next_number, 3, '0', STR_PAD_LEFT);
+            if (!self::isDuplicateInventoryNumber($item, $candidate)) {
+                return $candidate;
+            }
         }
-
-        $next_number = (int) $result->current()['next_number'];
-        return $prefix . Toolbox::str_pad($next_number, 3, '0', STR_PAD_LEFT);
+        return false;
     }
 
     public static function autoName($config, CommonDBTM $item)
@@ -183,7 +247,7 @@ class PluginGeninventorynumberGeneration
         $mask = null;
         for ($i = 10; $i > 0; $i--) {
             $mask = str_repeat('#', $i);
-            if (str_contains($autonum, str_repeat('#', $i))) {
+            if (strpos($autonum, str_repeat('#', $i)) !== false) {
                 break;
             }
         }
@@ -244,12 +308,15 @@ class PluginGeninventorynumberGeneration
                 PluginGeninventorynumberConfig::isGenerationActive()
                 && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item))
             ) {
-                $generated_number = self::autoName($config, $item);
+                $generated_number = self::getUniqueInventoryNumber($config, $item);
                 if ($generated_number === false) {
-                    // Stop the item creation when its CCDC category has no configured prefix.
                     $item->input = false;
                     if (!isCommandLine()) {
-                        Session::addMessageAfterRedirect(__('CCDC category is not mapped to an inventory number prefix.', 'geninventorynumber'), true, ERROR);
+                        Session::addMessageAfterRedirect(
+                            __('Unable to generate an unused inventory number. Check the CCDC category mapping and existing numbers.', 'geninventorynumber'),
+                            true,
+                            ERROR
+                        );
                     }
                     return;
                 }
@@ -267,6 +334,21 @@ class PluginGeninventorynumberGeneration
                 }
             }
         }
+
+        if (
+            is_array($item->input)
+            && array_key_exists('otherserial', $item->input)
+            && self::isDuplicateInventoryNumber($item, $item->input['otherserial'])
+        ) {
+            $item->input = false;
+            if (!isCommandLine()) {
+                Session::addMessageAfterRedirect(
+                    __('This inventory number is already assigned to another asset.', 'geninventorynumber'),
+                    true,
+                    ERROR
+                );
+            }
+        }
     }
 
     /**
@@ -274,9 +356,20 @@ class PluginGeninventorynumberGeneration
      */
     public static function preItemUpdate(CommonDBTM $item)
     {
-        // Manual otherserial updates are governed by GLPI item/profile/entity rights.
-        // Keep this hook registered for compatibility with Generic Objects integration,
-        // but do not revert user-supplied values.
+        if (
+            is_array($item->input)
+            && array_key_exists('otherserial', $item->input)
+            && self::isDuplicateInventoryNumber($item, $item->input['otherserial'])
+        ) {
+            $item->input = false;
+            if (!isCommandLine()) {
+                Session::addMessageAfterRedirect(
+                    __('This inventory number is already assigned to another asset.', 'geninventorynumber'),
+                    true,
+                    ERROR
+                );
+            }
+        }
     }
 
     /**
