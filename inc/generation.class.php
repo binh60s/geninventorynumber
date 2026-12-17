@@ -150,22 +150,9 @@ class PluginGeninventorynumberGeneration
      */
     public static function preItemUpdate(CommonDBTM $item)
     {
-        $active = PluginGeninventorynumberConfig::isGenerationActive() && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item));
-        if ($active && !self::$serial_update_allowed) {
-            if (
-                isset($item->fields['otherserial'], $item->input['otherserial']) && $item->fields['otherserial'] != $item->input['otherserial']
-            ) {
-                // Revert otherserial to previous value
-                $item->input['otherserial'] = $item->fields['otherserial'];
-                if (!isCommandLine()) {
-                    Session::addMessageAfterRedirect(
-                        __('You can\'t modify inventory number', 'geninventorynumber'),
-                        true,
-                        ERROR,
-                    );
-                }
-            }
-        }
+        // Manual otherserial updates are governed by GLPI item/profile/entity rights.
+        // Keep this hook registered for compatibility with Generic Objects integration,
+        // but do not revert user-supplied values.
     }
 
     /**
