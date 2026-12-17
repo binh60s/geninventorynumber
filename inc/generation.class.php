@@ -81,6 +81,9 @@ class PluginGeninventorynumberGeneration
         }
         $current_table = $item->getTable();
         $current_id = (int) $item->getID();
+        if ($current_id <= 0 && isset($item->input['id'])) {
+            $current_id = (int) $item->input['id'];
+        }
         foreach (self::getInventoryTables() as $table) {
             if (!$DB->tableExists($table)) {
                 continue;
