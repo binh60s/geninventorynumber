@@ -40,8 +40,121 @@ class PluginGeninventorynumberGeneration
      */
     private static $serial_update_allowed = false;
 
+    /**
+     * CCDC (Generic Objects) uses an independent counter for each category.
+     * The category IDs are the stable keys; display names can be renamed freely.
+     */
+    private static function isCcdcItem(CommonDBTM $item)
+    {
+        return get_class($item) === 'PluginGenericobjectCcdcbanghe';
+    }
+
+    private static function getCcdcCategoryMap()
+    {
+        return [
+            1 => 'BAN_',
+            2 => 'GHE_',
+            3 => 'TU_',
+            4 => 'DIEN_',
+            6 => 'CCDC_',
+        ];
+    }
+
+    /**
+     * Allocate the next number atomically for a CCDC category.
+     * Existing values with or without the underscore are considered when
+     * initializing a category counter (e.g. BAN001 -> next BAN_010).
+     */
+    private static function getNextCcdcNumber(CommonDBTM $item)
+    {
+        global $DB;
+
+        $category_field = 'plugin_genericobject_ccdcbanghecategories_id';
+        $category_id = 0;
+        if (isset($item->input[$category_field])) {
+            $category_id = (int) $item->input[$category_field];
+        } elseif (isset($item->fields[$category_field])) {
+            $category_id = (int) $item->fields[$category_field];
+        }
+
+        $category_map = self::getCcdcCategoryMap();
+        if (!isset($category_map[$category_id])) {
+            return false;
+        }
+
+        $prefix = $category_map[$category_id];
+        $table = 'glpi_plugin_geninventorynumber_category_counters';
+
+        if (!$DB->tableExists($table)) {
+            $charset = DBConnection::getDefaultCharset();
+            $collation = DBConnection::getDefaultCollation();
+            $sql = "CREATE TABLE IF NOT EXISTS `$table` (
+                `id` int unsigned NOT NULL AUTO_INCREMENT,
+                `itemtype` varchar(255) NOT NULL,
+                `category_id` int unsigned NOT NULL,
+                `last_number` bigint unsigned NOT NULL DEFAULT 0,
+                `date_mod` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uniq_itemtype_category` (`itemtype`, `category_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=$charset COLLATE=$collation;";
+            $DB->doQueryOrDie($sql, $DB->error());
+        }
+
+        $itemtype = $DB->escape(get_class($item));
+        $existing_counter = $DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => $table,
+            'WHERE'  => [
+                'itemtype'   => get_class($item),
+                'category_id' => $category_id,
+            ],
+        ]);
+
+        if (!$existing_counter || !$existing_counter->count()) {
+            // Seed a new category counter from existing inventory numbers.
+            $last_number = 0;
+            $iterator = $DB->request([
+                'SELECT' => ['otherserial'],
+                'FROM'   => 'glpi_plugin_genericobject_ccdcbanghes',
+                'WHERE'  => [$category_field => $category_id],
+            ]);
+            $base_prefix = preg_quote(rtrim($prefix, '_'), '/');
+            foreach ($iterator as $row) {
+                if (preg_match('/^' . $base_prefix . '_?(\\d+)$/', (string) $row['otherserial'], $matches)) {
+                    $last_number = max($last_number, (int) $matches[1]);
+                }
+            }
+
+            $DB->doQueryOrDie(
+                "INSERT IGNORE INTO `$table` (`itemtype`, `category_id`, `last_number`)
+                 VALUES ('$itemtype', $category_id, $last_number)",
+                $DB->error()
+            );
+        }
+
+        // LAST_INSERT_ID(expr) returns this statement's allocated value on
+        // the same DB connection, even when multiple users generate at once.
+        $DB->doQueryOrDie(
+            "UPDATE `$table`
+             SET `last_number` = LAST_INSERT_ID(`last_number` + 1)
+             WHERE `itemtype` = '$itemtype' AND `category_id` = $category_id",
+            $DB->error()
+        );
+        $result = $DB->request('SELECT LAST_INSERT_ID() AS next_number');
+        if (!$result || !$result->count()) {
+            return false;
+        }
+
+        $next_number = (int) $result->current()['next_number'];
+        return $prefix . Toolbox::str_pad($next_number, 3, '0', STR_PAD_LEFT);
+    }
+
     public static function autoName($config, CommonDBTM $item)
     {
+        if (self::isCcdcItem($item)) {
+            return self::getNextCcdcNumber($item);
+        }
+
         $template = Sanitizer::unsanitize($config['template']);
 
         $pattern = '/'
@@ -131,15 +244,21 @@ class PluginGeninventorynumberGeneration
                 PluginGeninventorynumberConfig::isGenerationActive()
                 && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item))
             ) {
-                $item->input['otherserial'] = self::autoName($config, $item);
+                $generated_number = self::autoName($config, $item);
+                if ($generated_number === false) {
+                    return;
+                }
+                $item->input['otherserial'] = $generated_number;
                 if (!isCommandLine()) {
                     Session::addMessageAfterRedirect(sprintf(__('An inventory number have been generated (%1$s)', 'geninventorynumber'), $item->input['otherserial']), true);
                 }
 
-                if ($config['use_index']) {
-                    PluginGeninventorynumberConfig::updateIndex();
-                } else {
-                    PluginGeninventorynumberConfigField::updateIndex(get_class($item));
+                if (!self::isCcdcItem($item)) {
+                    if ($config['use_index']) {
+                        PluginGeninventorynumberConfig::updateIndex();
+                    } else {
+                        PluginGeninventorynumberConfigField::updateIndex(get_class($item));
+                    }
                 }
             }
         }
@@ -150,22 +269,9 @@ class PluginGeninventorynumberGeneration
      */
     public static function preItemUpdate(CommonDBTM $item)
     {
-        $active = PluginGeninventorynumberConfig::isGenerationActive() && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item));
-        if ($active && !self::$serial_update_allowed) {
-            if (
-                isset($item->fields['otherserial'], $item->input['otherserial']) && $item->fields['otherserial'] != $item->input['otherserial']
-            ) {
-                // Revert otherserial to previous value
-                $item->input['otherserial'] = $item->fields['otherserial'];
-                if (!isCommandLine()) {
-                    Session::addMessageAfterRedirect(
-                        __('You can\'t modify inventory number', 'geninventorynumber'),
-                        true,
-                        ERROR,
-                    );
-                }
-            }
-        }
+        // Manual otherserial updates are governed by GLPI item/profile/entity rights.
+        // Keep this hook registered for compatibility with Generic Objects integration,
+        // but do not revert user-supplied values.
     }
 
     /**
@@ -215,7 +321,11 @@ class PluginGeninventorynumberGeneration
             PluginGeninventorynumberConfig::isGenerationActive()
             && PluginGeninventorynumberConfigField::isActiveForItemType(get_class($item))
         ) {
-            $values['otherserial']   = self::autoName($config, $item);
+            $generated_number = self::autoName($config, $item);
+            if ($generated_number === false) {
+                return false;
+            }
+            $values['otherserial']   = $generated_number;
             $values['massiveaction'] = true;
 
             self::$serial_update_allowed = true;
@@ -225,10 +335,12 @@ class PluginGeninventorynumberGeneration
             if (!$success) {
                 return false;
             }
-            if ($config['use_index']) {
-                PluginGeninventorynumberConfig::updateIndex();
-            } else {
-                PluginGeninventorynumberConfigField::updateIndex(get_class($item));
+            if (!self::isCcdcItem($item)) {
+                if ($config['use_index']) {
+                    PluginGeninventorynumberConfig::updateIndex();
+                } else {
+                    PluginGeninventorynumberConfigField::updateIndex(get_class($item));
+                }
             }
 
             return true;
