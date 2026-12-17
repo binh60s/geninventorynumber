@@ -73,7 +73,7 @@ class PluginGeninventorynumberGeneration
         ];
     }
 
-    private static function isDuplicateInventoryNumber(CommonDBTM $item, $number)
+    private static function isDuplicateInventoryNumber(CommonDBTM $item, $number, $exclude_current = true)
     {
         global $DB;
         if ($number === null || $number === '') {
@@ -91,7 +91,7 @@ class PluginGeninventorynumberGeneration
                 'WHERE'  => ['otherserial' => $number],
             ]);
             foreach ($iterator as $row) {
-                if ($table === $current_table && $current_id > 0 && (int) $row['id'] === $current_id) {
+                if ($exclude_current && $table === $current_table && $current_id > 0 && (int) $row['id'] === $current_id) {
                     continue;
                 }
                 return true;
@@ -107,7 +107,7 @@ class PluginGeninventorynumberGeneration
             if ($number === false) {
                 return false;
             }
-            if (!self::isDuplicateInventoryNumber($item, $number)) {
+            if (!self::isDuplicateInventoryNumber($item, $number, false)) {
                 return $number;
             }
             if (!self::isCcdcItem($item)) {
@@ -206,7 +206,7 @@ class PluginGeninventorynumberGeneration
             }
             $next_number = (int) $result->current()['next_number'];
             $candidate = $prefix . Toolbox::str_pad($next_number, 3, '0', STR_PAD_LEFT);
-            if (!self::isDuplicateInventoryNumber($item, $candidate)) {
+            if (!self::isDuplicateInventoryNumber($item, $candidate, false)) {
                 return $candidate;
             }
         }
