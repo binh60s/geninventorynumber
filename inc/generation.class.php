@@ -100,26 +100,37 @@ class PluginGeninventorynumberGeneration
             $DB->doQueryOrDie($sql, $DB->error());
         }
 
-        // Seed a new category counter from existing inventory numbers.
-        $last_number = 0;
-        $iterator = $DB->request([
-            'SELECT' => ['otherserial'],
-            'FROM'   => 'glpi_plugin_genericobject_ccdcbanghes',
-            'WHERE'  => [$category_field => $category_id],
-        ]);
-        $base_prefix = preg_quote(rtrim($prefix, '_'), '/');
-        foreach ($iterator as $row) {
-            if (preg_match('/^' . $base_prefix . '_?(\d+)$/', (string) $row['otherserial'], $matches)) {
-                $last_number = max($last_number, (int) $matches[1]);
-            }
-        }
-
         $itemtype = $DB->escape(get_class($item));
-        $DB->doQueryOrDie(
-            "INSERT IGNORE INTO `$table` (`itemtype`, `category_id`, `last_number`)
-             VALUES ('$itemtype', $category_id, $last_number)",
-            $DB->error()
-        );
+        $existing_counter = $DB->request([
+            'SELECT' => ['id'],
+            'FROM'   => $table,
+            'WHERE'  => [
+                'itemtype'   => get_class($item),
+                'category_id' => $category_id,
+            ],
+        ]);
+
+        if (!$existing_counter || !$existing_counter->count()) {
+            // Seed a new category counter from existing inventory numbers.
+            $last_number = 0;
+            $iterator = $DB->request([
+                'SELECT' => ['otherserial'],
+                'FROM'   => 'glpi_plugin_genericobject_ccdcbanghes',
+                'WHERE'  => [$category_field => $category_id],
+            ]);
+            $base_prefix = preg_quote(rtrim($prefix, '_'), '/');
+            foreach ($iterator as $row) {
+                if (preg_match('/^' . $base_prefix . '_?(\\d+)$/', (string) $row['otherserial'], $matches)) {
+                    $last_number = max($last_number, (int) $matches[1]);
+                }
+            }
+
+            $DB->doQueryOrDie(
+                "INSERT IGNORE INTO `$table` (`itemtype`, `category_id`, `last_number`)
+                 VALUES ('$itemtype', $category_id, $last_number)",
+                $DB->error()
+            );
+        }
 
         // LAST_INSERT_ID(expr) returns this statement's allocated value on
         // the same DB connection, even when multiple users generate at once.
