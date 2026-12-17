@@ -49,6 +49,9 @@ function plugin_init_geninventorynumber()
         'Peripheral', 'Phone', 'SoftwareLicense', 'Cable',
         'Appliance', 'Certificate', 'ConsumableItem', 'Enclosure',
         'PassiveDCEquipment', 'PDU', 'Rack',
+        // Generic Objects managed by TS24.
+        'PluginGenericobjectCcdcbanghe',
+        'PluginGenericobjectTscdvohinh',
     ];
 
     $plugin = new Plugin();
