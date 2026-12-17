@@ -129,9 +129,7 @@ class PluginGeninventorynumberGeneration
              WHERE `itemtype` = '$itemtype' AND `category_id` = $category_id",
             $DB->error()
         );
-        $result = $DB->request([
-            'SELECT' => new QueryExpression('LAST_INSERT_ID() AS next_number'),
-        ]);
+        $result = $DB->request('SELECT LAST_INSERT_ID() AS next_number');
         if (!$result || !$result->count()) {
             return false;
         }
