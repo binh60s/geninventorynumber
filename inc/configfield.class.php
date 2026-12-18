@@ -300,13 +300,17 @@ class PluginGeninventorynumberConfigField extends CommonDBChild
             ]);
 
             $prefix = $default['prefix'];
-            $lastNumber = self::getCcdcExistingLastNumber($categoryId, $prefix);
             if ($iterator->count()) {
                 $row = $iterator->current();
                 if ($row['prefix'] !== '') {
                     $prefix = $row['prefix'];
                 }
-                $lastNumber = max($lastNumber, (int) $row['last_number']);
+                // Once a counter exists, its value is authoritative so an
+                // administrator can intentionally move the next number backward.
+                $lastNumber = (int) $row['last_number'];
+            } else {
+                // Initialize the displayed next number from existing assets.
+                $lastNumber = self::getCcdcExistingLastNumber($categoryId, $prefix);
             }
 
             $categoryName = $categoryNames[$categoryId] ?? $default['name'];
