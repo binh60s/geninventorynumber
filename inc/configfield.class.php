@@ -197,6 +197,169 @@ class PluginGeninventorynumberConfigField extends CommonDBChild
 
         echo '</tbody></table>';
         Html::closeForm();
+        self::showCcdcCategoryConfig($id);
+    }
+
+    /**
+     * CCDC category counter configuration.
+     */
+    private static function getCcdcDefaults()
+    {
+        return [
+            1 => ['name' => 'Bàn', 'prefix' => 'BAN_'],
+            2 => ['name' => 'Ghế', 'prefix' => 'GHE_'],
+            3 => ['name' => 'Tủ, kệ', 'prefix' => 'TU_'],
+            4 => ['name' => 'Thiết bị điện, điện tử', 'prefix' => 'DIEN_'],
+            6 => ['name' => 'CCDC khác', 'prefix' => 'CCDC_'],
+        ];
+    }
+
+    private static function ensureCcdcCounterTable()
+    {
+        global $DB;
+
+        $table = 'glpi_plugin_geninventorynumber_category_counters';
+        $charset = DBConnection::getDefaultCharset();
+        $collation = DBConnection::getDefaultCollation();
+
+        if (!$DB->tableExists($table)) {
+            $DB->doQueryOrDie("CREATE TABLE IF NOT EXISTS `$table` (
+                `id` int unsigned NOT NULL AUTO_INCREMENT,
+                `itemtype` varchar(255) NOT NULL,
+                `category_id` int unsigned NOT NULL,
+                `prefix` varchar(100) NOT NULL DEFAULT '',
+                `last_number` bigint unsigned NOT NULL DEFAULT 0,
+                `date_mod` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uniq_itemtype_category` (`itemtype`, `category_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=$charset COLLATE=$collation", 'Unable to create CCDC category counter table');
+        } elseif (!$DB->fieldExists($table, 'prefix')) {
+            $DB->doQueryOrDie("ALTER TABLE `$table` ADD COLUMN `prefix` varchar(100) NOT NULL DEFAULT '' AFTER `category_id`", 'Unable to add CCDC category prefix');
+        }
+    }
+
+    private static function getCcdcExistingLastNumber($categoryId, $prefix)
+    {
+        global $DB;
+
+        $last = 0;
+        $assetTable = 'glpi_plugin_genericobject_ccdcbanghes';
+        $categoryField = 'plugin_genericobject_ccdcbanghecategories_id';
+        if (!$DB->tableExists($assetTable)) {
+            return $last;
+        }
+
+        $iterator = $DB->request([
+            'SELECT' => ['otherserial'],
+            'FROM' => $assetTable,
+            'WHERE' => [$categoryField => (int) $categoryId],
+        ]);
+        $base = preg_quote(rtrim($prefix, '_'), '/');
+        foreach ($iterator as $row) {
+            if (preg_match('/^' . $base . '_?(\\d+)$/', (string) $row['otherserial'], $matches)) {
+                $last = max($last, (int) $matches[1]);
+            }
+        }
+        return $last;
+    }
+
+    public static function showCcdcCategoryConfig($configId)
+    {
+        global $DB;
+
+        if (!Session::haveRight('config', UPDATE)) {
+            return;
+        }
+
+        self::ensureCcdcCounterTable();
+        $defaults = self::getCcdcDefaults();
+        $table = 'glpi_plugin_geninventorynumber_category_counters';
+        $itemtype = 'PluginGenericobjectCcdcbanghe';
+        $categoryTable = 'glpi_plugin_genericobject_ccdcbanghecategories';
+        $categoryNames = [];
+
+        if ($DB->tableExists($categoryTable)) {
+            $categories = $DB->request(['SELECT' => ['id', 'name'], 'FROM' => $categoryTable]);
+            foreach ($categories as $category) {
+                $categoryNames[(int) $category['id']] = $category['name'];
+            }
+        }
+
+        echo "<form name='form_ccdc_category_config' method='post' action='" . Toolbox::getItemTypeFormUrl(__CLASS__) . "'>";
+        echo "<input type='hidden' name='id' value='" . (int) $configId . "'>";
+        echo "<div class='spaced'>";
+        echo "<table class='tab_cadre_fixe'>";
+        echo "<tr><th colspan='3'>CCDC - Cấu hình mã theo danh mục</th></tr>";
+        echo "<tr><th>Danh mục</th><th>Tiền tố</th><th>STT kế tiếp</th></tr>";
+
+        foreach ($defaults as $categoryId => $default) {
+            $iterator = $DB->request([
+                'SELECT' => ['prefix', 'last_number'],
+                'FROM' => $table,
+                'WHERE' => ['itemtype' => $itemtype, 'category_id' => (int) $categoryId],
+            ]);
+
+            $prefix = $default['prefix'];
+            $lastNumber = self::getCcdcExistingLastNumber($categoryId, $prefix);
+            if ($iterator->count()) {
+                $row = $iterator->current();
+                if ($row['prefix'] !== '') {
+                    $prefix = $row['prefix'];
+                }
+                $lastNumber = max($lastNumber, (int) $row['last_number']);
+            }
+
+            $categoryName = $categoryNames[$categoryId] ?? $default['name'];
+            echo "<tr class='tab_bg_1'>";
+            echo "<td>" . htmlspecialchars($categoryName, ENT_QUOTES, 'UTF-8') . "</td>";
+            echo "<td><input type='text' name='ccdc[" . (int) $categoryId . "][prefix]' value='" . htmlspecialchars($prefix, ENT_QUOTES, 'UTF-8') . "' size='24' maxlength='100'></td>";
+            echo "<td><input type='number' name='ccdc[" . (int) $categoryId . "][next_number]' value='" . ($lastNumber + 1) . "' min='1' step='1' required></td>";
+            echo "</tr>";
+        }
+
+        echo "<tr class='tab_bg_1'><td colspan='3' align='center'>";
+        echo "<input type='submit' name='update_ccdc' value='" . _sx('button', 'Save') . "' class='submit'>";
+        echo "</td></tr></table></div>";
+        Html::closeForm();
+    }
+
+    public static function saveCcdcCategoryConfig(array $settings)
+    {
+        global $DB;
+
+        if (!Session::haveRight('config', UPDATE)) {
+            return false;
+        }
+
+        self::ensureCcdcCounterTable();
+        $table = 'glpi_plugin_geninventorynumber_category_counters';
+        $itemtype = 'PluginGenericobjectCcdcbanghe';
+        $defaults = self::getCcdcDefaults();
+
+        foreach ($defaults as $categoryId => $default) {
+            if (!isset($settings[$categoryId]) || !is_array($settings[$categoryId])) {
+                continue;
+            }
+
+            $prefix = trim((string) ($settings[$categoryId]['prefix'] ?? ''));
+            $nextNumber = filter_var($settings[$categoryId]['next_number'] ?? null, FILTER_VALIDATE_INT);
+            if ($nextNumber === false || $nextNumber < 1 || strlen($prefix) > 100) {
+                Session::addMessageAfterRedirect('Tiền tố hoặc STT kế tiếp không hợp lệ.', false, ERROR);
+                return false;
+            }
+
+            $where = ['itemtype' => $itemtype, 'category_id' => (int) $categoryId];
+            $existing = $DB->request(['SELECT' => ['id'], 'FROM' => $table, 'WHERE' => $where]);
+            $values = ['prefix' => $prefix, 'last_number' => $nextNumber - 1];
+            if ($existing->count()) {
+                $DB->update($table, $values, $where);
+            } else {
+                $DB->insert($table, array_merge($where, $values));
+            }
+        }
+
+        Session::addMessageAfterRedirect('Đã lưu cấu hình mã CCDC.');
+        return true;
     }
 
     public function prepareInputForAdd($input)
