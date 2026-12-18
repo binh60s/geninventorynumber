@@ -35,5 +35,7 @@ if (isset($_POST['update_fields']) && isset($_POST['ids'])) {
     foreach ($_POST['ids'] as $itemtype => $data) {
         $configfield->update($data);
     }
+} elseif (isset($_POST['update_ccdc']) && isset($_POST['ccdc']) && is_array($_POST['ccdc'])) {
+    PluginGeninventorynumberConfigField::saveCcdcCategoryConfig($_POST['ccdc']);
 }
 Html::back();
