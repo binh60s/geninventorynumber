@@ -146,7 +146,7 @@ class PluginGeninventorynumberGeneration
             return false;
         }
 
-        $prefix = $category_map[$category_id];
+        $default_prefix = $category_map[$category_id];
         $table = 'glpi_plugin_geninventorynumber_category_counters';
 
         if (!$DB->tableExists($table)) {
@@ -156,17 +156,20 @@ class PluginGeninventorynumberGeneration
                 `id` int unsigned NOT NULL AUTO_INCREMENT,
                 `itemtype` varchar(255) NOT NULL,
                 `category_id` int unsigned NOT NULL,
+                `prefix` varchar(100) NOT NULL DEFAULT '',
                 `last_number` bigint unsigned NOT NULL DEFAULT 0,
                 `date_mod` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
                 PRIMARY KEY (`id`),
                 UNIQUE KEY `uniq_itemtype_category` (`itemtype`, `category_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=$charset COLLATE=$collation;";
             $DB->doQueryOrDie($sql, 'Unable to create CCDC category counter table');
+        } elseif (!$DB->fieldExists($table, 'prefix')) {
+            $DB->doQueryOrDie("ALTER TABLE `$table` ADD COLUMN `prefix` varchar(100) NOT NULL DEFAULT '' AFTER `category_id`", 'Unable to add CCDC category prefix');
         }
 
         $itemtype = $DB->escape(get_class($item));
         $existing_counter = $DB->request([
-            'SELECT' => ['id'],
+            'SELECT' => ['id', 'prefix'],
             'FROM'   => $table,
             'WHERE'  => [
                 'itemtype'   => get_class($item),
@@ -175,27 +178,37 @@ class PluginGeninventorynumberGeneration
         ]);
 
         if (!$existing_counter || !$existing_counter->count()) {
-            // Seed a new category counter from existing inventory numbers.
+            // Seed the first counter from existing inventory numbers.
             $last_number = 0;
             $iterator = $DB->request([
                 'SELECT' => ['otherserial'],
                 'FROM'   => 'glpi_plugin_genericobject_ccdcbanghes',
                 'WHERE'  => [$category_field => $category_id],
             ]);
-            $base_prefix = preg_quote(rtrim($prefix, '_'), '/');
+            $base_prefix = preg_quote(rtrim($default_prefix, '_'), '/');
             foreach ($iterator as $row) {
                 if (preg_match('/^' . $base_prefix . '_?(\\d+)$/', (string) $row['otherserial'], $matches)) {
                     $last_number = max($last_number, (int) $matches[1]);
                 }
             }
 
-            $DB->doQueryOrDie(
-                "INSERT IGNORE INTO `$table` (`itemtype`, `category_id`, `last_number`)
-                 VALUES ('$itemtype', $category_id, $last_number)",
-                'Unable to seed CCDC category counter'
-            );
+            $DB->insert($table, [
+                'itemtype' => get_class($item),
+                'category_id' => $category_id,
+                'prefix' => $default_prefix,
+                'last_number' => $last_number,
+            ]);
+            $prefix = $default_prefix;
+        } else {
+            $counter = $existing_counter->current();
+            $prefix = $counter['prefix'] !== '' ? $counter['prefix'] : $default_prefix;
+            if ($counter['prefix'] === '') {
+                $DB->update($table, ['prefix' => $prefix], [
+                    'itemtype' => get_class($item),
+                    'category_id' => $category_id,
+                ]);
+            }
         }
-
         for ($attempt = 0; $attempt < 10000; $attempt++) {
             $DB->doQueryOrDie(
                 "UPDATE `$table`
